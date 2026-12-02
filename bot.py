@@ -1,0 +1,338 @@
+#!/usr/bin/env python3
+"""Telegram bot for live Tehran free-market currency prices.
+
+Price source: NerkhAra free API (https://nerkhara.com/api)
+- Free, no API key, no signup, commercial use allowed.
+- Terms: show the source name + link and the reading time with the numbers.
+- Rates regenerate every 10 minutes; this bot caches for 5 minutes.
+
+Run: set BOT_TOKEN env var, then `python bot.py`.
+On Railway the bot also serves a tiny health endpoint on $PORT.
+"""
+
+import html
+import logging
+import os
+import threading
+import time
+from datetime import datetime, timedelta, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import httpx
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
+from telegram.constants import ParseMode
+from telegram.ext import (
+    Application,
+    CallbackQueryHandler,
+    CommandHandler,
+    ContextTypes,
+    MessageHandler,
+    filters,
+)
+
+logging.basicConfig(
+    format="%(asctime)s %(levelname)s %(name)s: %(message)s", level=logging.INFO
+)
+log = logging.getLogger("nerkhara-bot")
+
+# Some sandboxes inject NO_PROXY entries (e.g. "[::1]") that httpx cannot
+# parse into proxy patterns, which crashes its client at construction.
+# The bot uses direct egress, so drop those two variables. Other proxy
+# variables are left alone.
+os.environ.pop("no_proxy", None)
+os.environ.pop("NO_PROXY", None)
+
+API_URL = "https://nerkhara.com/api/v1/latest.json"
+SOURCE_URL = "https://nerkhara.com"
+SOURCE_NAME = "نرخ‌آرا"
+CACHE_TTL = 300  # seconds; NerkhAra regenerates every 10 minutes
+TEHRAN_OFFSET = timedelta(hours=3, minutes=30)
+
+# Curated order for /price
+MAIN_IDS = [
+    "usd", "eur", "gbp", "aed", "try", "usdt",
+    "chf", "cad", "cny", "jpy",
+    "gold-18k", "coin-emami", "btc",
+]
+
+# Button layout on /start: (label, callback data)
+KEYBOARD = [
+    [("دلار", "cur:usd"), ("یورو", "cur:eur")],
+    [("پوند", "cur:gbp"), ("درهم", "cur:aed")],
+    [("لیر", "cur:try"), ("تتر", "cur:usdt")],
+    [("طلای ۱۸ عیار", "cur:gold-18k"), ("سکه امامی", "cur:coin-emami")],
+    [("بیت‌کوین", "cur:btc")],
+    [("همهٔ قیمت‌ها", "all")],
+]
+
+# Plain-text names users may type
+TEXT_ALIASES = {
+    "دلار": "usd", "usd": "usd", "dollar": "usd",
+    "یورو": "eur", "eur": "eur", "euro": "eur",
+    "پوند": "gbp", "gbp": "gbp",
+    "درهم": "aed", "aed": "aed",
+    "لیر": "try", "try": "try",
+    "تتر": "usdt", "usdt": "usdt",
+    "طلا": "gold-18k", "طلای ۱۸ عیار": "gold-18k",
+    "سکه": "coin-emami", "سکه امامی": "coin-emami",
+    "بیت کوین": "btc", "بیت‌کوین": "btc", "btc": "btc",
+}
+
+FA_DIGITS = str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹")
+
+
+def fa(s: str) -> str:
+    """Latin digits -> Persian digits, ',' -> '٬', '.' -> '٫'."""
+    return str(s).replace(",", "٬").replace(".", "٫").translate(FA_DIGITS)
+
+
+def format_price(item: dict) -> str:
+    price = item.get("price")
+    unit = item.get("unit")
+    if price is None:
+        return "—"
+    if unit == "IRT":
+        return f"{fa(f'{round(price):,}')} تومان"
+    if unit == "USD":
+        return f"${fa(f'{price:,.2f}')}"
+    if unit == "USDT":
+        return f"{fa(f'{price:,.2f}')} تتر"
+    return fa(str(price))
+
+
+def format_change(pct) -> str:
+    if pct is None:
+        return ""
+    arrow = "▲" if pct > 0 else ("▼" if pct < 0 else "•")
+    sign = "+" if pct > 0 else ""
+    return f"{arrow} {fa(f'{sign}{pct:.1f}')}٪"
+
+
+def tehran_time(iso: str | None) -> str:
+    """UTC ISO timestamp -> HH:MM in Tehran (UTC+3:30, no DST)."""
+    if not iso:
+        return "—"
+    try:
+        dt = datetime.fromisoformat(iso.replace("Z", "+00:00"))
+    except ValueError:
+        return "—"
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    dt = dt.astimezone(timezone(TEHRAN_OFFSET))
+    return fa(dt.strftime("%H:%M"))
+
+
+_cache: dict = {"at": 0.0, "items": None, "generated_utc": None}
+
+
+async def fetch_latest() -> tuple[dict, str | None]:
+    """Return ({id: item}, generated_utc), cached for CACHE_TTL seconds."""
+    now = time.time()
+    if _cache["items"] is not None and now - _cache["at"] < CACHE_TTL:
+        return _cache["items"], _cache["generated_utc"]
+    async with httpx.AsyncClient(timeout=20, trust_env=False) as client:
+        resp = await client.get(
+            API_URL, headers={"User-Agent": "nerkhara-bot/1.0"}
+        )
+        resp.raise_for_status()
+        data = resp.json()
+    items = {it["id"]: it for it in data.get("items", [])}
+    _cache.update(
+        {"at": now, "items": items, "generated_utc": data.get("generated_utc")}
+    )
+    return items, data.get("generated_utc")
+
+
+def footer(updated_utc: str | None) -> str:
+    when = tehran_time(updated_utc)
+    return (
+        f"آخرین به‌روزرسانی: {when} به وقت تهران\n"
+        f"منبع: <a href=\"{SOURCE_URL}\">{SOURCE_NAME}</a>"
+    )
+
+
+def format_single(item: dict, updated_utc: str | None) -> str:
+    name = item.get("name", {}).get("fa") or item.get("id", "")
+    lines = [
+        f"<b>{html.escape(name)}</b>",
+        f"قیمت: {format_price(item)}",
+    ]
+    change = format_change(item.get("change_pct"))
+    if change:
+        lines.append(f"تغییر ۲۴ ساعته: {change}")
+    low, high = item.get("low_24h"), item.get("high_24h")
+    unit = item.get("unit")
+    if low is not None and high is not None:
+        if unit == "IRT":
+            lines.append(
+                f"کمترین ۲۴ ساعت: {fa(f'{round(low):,}')} تومان"
+            )
+            lines.append(
+                f"بیشترین ۲۴ ساعت: {fa(f'{round(high):,}')} تومان"
+            )
+    lines.append("")
+    lines.append(footer(updated_utc))
+    return "\n".join(lines)
+
+
+def format_all(items: dict, updated_utc: str | None) -> str:
+    lines = ["<b>قیمت لحظه‌ای ارز — بازار آزاد تهران</b>", ""]
+    for cid in MAIN_IDS:
+        item = items.get(cid)
+        if not item:
+            continue
+        name = item.get("name", {}).get("fa") or cid
+        change = format_change(item.get("change_pct"))
+        line = f"{html.escape(name)}: {format_price(item)}"
+        if change:
+            line += f" ({change})"
+        lines.append(line)
+    lines.append("")
+    lines.append(footer(updated_utc))
+    return "\n".join(lines)
+
+
+def main_keyboard() -> InlineKeyboardMarkup:
+    rows = [
+        [InlineKeyboardButton(label, callback_data=data) for label, data in row]
+        for row in KEYBOARD
+    ]
+    return InlineKeyboardMarkup(rows)
+
+
+WELCOME = (
+    "سلام! 👋\n"
+    "ربات قیمت لحظه‌ای ارز — بازار آزاد تهران.\n\n"
+    "یک ارز را انتخاب کن یا بنویس؛ مثلاً «دلار» یا «یورو».\n"
+    "دستورها: /price برای همهٔ قیمت‌ها، /usd و /eur و /gold برای تک‌نرخ."
+)
+
+
+async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    await update.message.reply_text(WELCOME, reply_markup=main_keyboard())
+
+
+async def price_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    try:
+        items, generated = await fetch_latest()
+    except Exception as exc:  # noqa: BLE001
+        log.exception("fetch failed: %s", exc)
+        await update.message.reply_text(
+            "فعلاً نتوانستم قیمت بگیرم؛ چند دقیقه دیگر دوباره امتحان کن."
+        )
+        return
+    await update.message.reply_text(
+        format_all(items, generated),
+        parse_mode=ParseMode.HTML,
+        reply_markup=main_keyboard(),
+    )
+
+
+def _single_handler(currency_id: str):
+    async def handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        try:
+            items, generated = await fetch_latest()
+        except Exception as exc:  # noqa: BLE001
+            log.exception("fetch failed: %s", exc)
+            await update.message.reply_text(
+                "فعلاً نتوانستم قیمت بگیرم؛ چند دقیقه دیگر دوباره امتحان کن."
+            )
+            return
+        item = items.get(currency_id)
+        if not item:
+            await update.message.reply_text("این نرخ فعلاً در دسترس نیست.")
+            return
+        await update.message.reply_text(
+            format_single(item, generated),
+            parse_mode=ParseMode.HTML,
+            reply_markup=main_keyboard(),
+        )
+
+    return handler
+
+
+async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    query = update.callback_query
+    await query.answer()
+    try:
+        items, generated = await fetch_latest()
+    except Exception as exc:  # noqa: BLE001
+        log.exception("fetch failed: %s", exc)
+        await query.edit_message_text(
+            "فعلاً نتوانستم قیمت بگیرم؛ چند دقیقه دیگر دوباره امتحان کن."
+        )
+        return
+    data = query.data or ""
+    if data == "all":
+        text = format_all(items, generated)
+    elif data.startswith("cur:"):
+        item = items.get(data[4:])
+        if not item:
+            await query.edit_message_text("این نرخ فعلاً در دسترس نیست.")
+            return
+        text = format_single(item, generated)
+    else:
+        return
+    await query.edit_message_text(
+        text, parse_mode=ParseMode.HTML, reply_markup=main_keyboard()
+    )
+
+
+async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    text = (update.message.text or "").strip().lower()
+    currency_id = TEXT_ALIASES.get(text)
+    if not currency_id:
+        await update.message.reply_text(
+            "متوجه نشدم؛ یک ارز را از دکمه‌ها انتخاب کن یا /price را بزن.",
+            reply_markup=main_keyboard(),
+        )
+        return
+    await _single_handler(currency_id)(update, context)
+
+
+class HealthHandler(BaseHTTPRequestHandler):
+    def do_GET(self):  # noqa: N802
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b"ok")
+
+    def log_message(self, *args):  # noqa: D102
+        pass
+
+
+def start_health_server() -> None:
+    port = int(os.environ.get("PORT", "8080"))
+    server = ThreadingHTTPServer(("0.0.0.0", port), HealthHandler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    log.info("Health server listening on %s", port)
+
+
+def main() -> None:
+    start_health_server()
+    token = os.environ.get("BOT_TOKEN", "").strip()
+    if not token:
+        log.warning(
+            "BOT_TOKEN is not set; running health server only. "
+            "Set BOT_TOKEN and redeploy."
+        )
+        while True:
+            time.sleep(60)
+
+    app = Application.builder().token(token).build()
+    app.add_handler(CommandHandler("start", start))
+    app.add_handler(CommandHandler("help", start))
+    app.add_handler(CommandHandler("price", price_cmd))
+    app.add_handler(CommandHandler("all", price_cmd))
+    for cmd in ("usd", "eur", "gbp", "aed", "try", "usdt", "chf", "cad", "cny",
+                "jpy", "gold", "coin", "btc"):
+        cid = {"gold": "gold-18k", "coin": "coin-emami"}.get(cmd, cmd)
+        app.add_handler(CommandHandler(cmd, _single_handler(cid)))
+    app.add_handler(CallbackQueryHandler(on_button))
+    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, on_text))
+
+    log.info("Bot starting (polling)...")
+    app.run_polling()
+
+
+if __name__ == "__main__":
+    main()
