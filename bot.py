@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """Telegram bot for live Tehran free-market currency prices.
 
-Price source: NerkhAra free API (https://nerkhara.com/api)
-- Free, no API key, no signup, commercial use allowed.
-- Terms: show the source name + link and the reading time with the numbers.
-- Rates regenerate every 10 minutes; this bot caches for 5 minutes.
+Price source: Arzbin API (https://www.arzbin.com) as primary
+(free tier, API key in ARZBIN_API_KEY), with the NerkhAra free API
+(https://nerkhara.com/api) as automatic fallback.
+- Arzbin terms: mention Arzbin as the data source near the value.
+- NerkhAra terms: show the source name + link and the reading time.
+- Rates regenerate every ~10 minutes; this bot caches for 5 minutes.
 
-Run: set BOT_TOKEN env var, then `python bot.py`.
+Run: set BOT_TOKEN env var (and ARZBIN_API_KEY for Arzbin), then `python bot.py`.
 On Railway the bot also serves a tiny health endpoint on $PORT.
 """
 
@@ -45,8 +47,31 @@ os.environ.pop("NO_PROXY", None)
 API_URL = "https://nerkhara.com/api/v1/latest.json"
 SOURCE_URL = "https://nerkhara.com"
 SOURCE_NAME = "نرخ‌آرا"
-CACHE_TTL = 300  # seconds; NerkhAra regenerates every 10 minutes
+CACHE_TTL = 300  # seconds; sources regenerate every ~10 minutes
 TEHRAN_OFFSET = timedelta(hours=3, minutes=30)
+
+# Arzbin (primary source, free tier, Bearer API key in ARZBIN_API_KEY).
+# Fiat rates response shape is documented; gold/crypto shapes are not,
+# so those two are parsed defensively and fall back to NerkhAra items.
+ARZBIN_BASE = "https://hub.arzbin.com"
+ARZBIN_RATES_URL = f"{ARZBIN_BASE}/api/v1/market/rates"
+ARZBIN_GOLD_URL = f"{ARZBIN_BASE}/api/v1/market/gold"
+ARZBIN_CRYPTO_URL = f"{ARZBIN_BASE}/api/v1/market/crypto"
+ARZBIN_SOURCE = ("ارزبین", "https://www.arzbin.com")
+NERKHARA_SOURCE = ("نرخ‌آرا", "https://nerkhara.com")
+
+FA_NAMES = {
+    "usd": "دلار آمریکا",
+    "eur": "یورو",
+    "gbp": "پوند انگلیس",
+    "aed": "درهم امارات",
+    "try": "لیر ترکیه",
+    "usdt": "تتر",
+    "chf": "فرانک سوئیس",
+    "cad": "دلار کانادا",
+    "cny": "یوان چین",
+    "jpy": "ین ژاپن",
+}
 
 # Curated order for /price
 MAIN_IDS = [
@@ -122,36 +147,184 @@ def tehran_time(iso: str | None) -> str:
     return fa(dt.strftime("%H:%M"))
 
 
-_cache: dict = {"at": 0.0, "items": None, "generated_utc": None}
+_cache: dict = {"at": 0.0, "items": None, "generated_utc": None, "sources": []}
 
 
-async def fetch_latest() -> tuple[dict, str | None]:
-    """Return ({id: item}, generated_utc), cached for CACHE_TTL seconds."""
-    now = time.time()
-    if _cache["items"] is not None and now - _cache["at"] < CACHE_TTL:
-        return _cache["items"], _cache["generated_utc"]
-    async with httpx.AsyncClient(timeout=20, trust_env=False) as client:
-        resp = await client.get(
-            API_URL, headers={"User-Agent": "nerkhara-bot/1.0"}
-        )
-        resp.raise_for_status()
-        data = resp.json()
-    items = {it["id"]: it for it in data.get("items", [])}
-    _cache.update(
-        {"at": now, "items": items, "generated_utc": data.get("generated_utc")}
+async def fetch_nerkhara(client: httpx.AsyncClient) -> tuple[dict, str | None]:
+    """NerkhAra free API (no key). Returns ({id: item}, generated_utc)."""
+    resp = await client.get(
+        API_URL, headers={"User-Agent": "nerkhara-bot/1.0"}
     )
+    resp.raise_for_status()
+    data = resp.json()
+    items = {it["id"]: it for it in data.get("items", [])}
     return items, data.get("generated_utc")
 
 
-def footer(updated_utc: str | None) -> str:
+def _parse_arzbin_side(data, wanted: tuple[str, ...]) -> dict:
+    """Best-effort parse of Arzbin gold/crypto responses (shape undocumented)."""
+    out: dict = {}
+    entries: list = []
+    if isinstance(data, dict):
+        entries = data.get("data") or data.get("items") or []
+    elif isinstance(data, list):
+        entries = data
+    fa_name = {
+        "gold-18k": "طلای ۱۸ عیار",
+        "coin-emami": "سکه امامی",
+        "btc": "بیت‌کوین",
+    }
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        code = str(entry.get("code") or entry.get("id") or "").lower()
+        name = str(entry.get("name") or "")
+        price = None
+        for key in ("sell", "price", "value", "price_toman", "toman"):
+            if entry.get(key) is not None:
+                price = entry.get(key)
+                break
+        if price is None:
+            continue
+        target = None
+        if "gold-18k" in wanted and ("18" in code or "18" in name or "gold" in code):
+            target = "gold-18k"
+        elif "coin-emami" in wanted and (
+            "emami" in code or "emami" in name or "coin" in code
+        ):
+            target = "coin-emami"
+        elif "btc" in wanted and ("btc" in code or "bitcoin" in code):
+            target = "btc"
+        if not target:
+            continue
+        unit = "IRT"
+        if target == "btc":
+            # Crypto may be quoted in USD; use the magnitude as a heuristic
+            # when no unit is given (BTC in USD is 5-6 figures, in تومان 12).
+            unit_field = str(entry.get("unit") or entry.get("currency") or "").upper()
+            if unit_field in ("IRT", "TOMAN", "IRR"):
+                unit = "IRT"
+            elif unit_field in ("USD", "$"):
+                unit = "USD"
+            else:
+                unit = "IRT" if float(price) > 1_000_000 else "USD"
+        change = entry.get("change_pct") or entry.get("change24h")
+        out[target] = {
+            "id": target,
+            "name": {"fa": fa_name[target]},
+            "price": float(price),
+            "unit": unit,
+            "change_pct": change,
+            "low_24h": None,
+            "high_24h": None,
+        }
+    return out
+
+
+async def fetch_arzbin(
+    client: httpx.AsyncClient, api_key: str
+) -> tuple[dict, str | None]:
+    """Arzbin API (Bearer key). Returns ({id: item}, generated_utc)."""
+    headers = {
+        "Authorization": f"Bearer {api_key}",
+        "Accept": "application/json",
+        "User-Agent": "nerkhara-bot/1.0",
+    }
+    items: dict = {}
+    generated = None
+    # Fiat rates (documented shape: data[].code/buy/sell/updatedAt).
+    resp = await client.get(ARZBIN_RATES_URL, headers=headers)
+    resp.raise_for_status()
+    data = resp.json()
+    for entry in data.get("data", []) or []:
+        code = str(entry.get("code", "")).lower()
+        sell = entry.get("sell")
+        if not code or sell is None:
+            continue
+        items[code] = {
+            "id": code,
+            "name": {"fa": FA_NAMES.get(code, entry.get("name") or code.upper())},
+            "price": float(sell),
+            "unit": "IRT",
+            "change_pct": None,
+            "low_24h": None,
+            "high_24h": None,
+        }
+        ts = entry.get("updatedAt")
+        if ts and (generated is None or ts > generated):
+            generated = ts
+    if not items:
+        raise ValueError("Arzbin returned no usable fiat rates")
+    # Gold + crypto: shapes undocumented; parse defensively, skip on failure.
+    for url, wanted in (
+        (ARZBIN_GOLD_URL, ("gold-18k", "coin-emami")),
+        (ARZBIN_CRYPTO_URL, ("btc",)),
+    ):
+        try:
+            resp = await client.get(url, headers=headers)
+            resp.raise_for_status()
+            items.update(_parse_arzbin_side(resp.json(), wanted))
+        except Exception as exc:  # noqa: BLE001
+            log.warning("Arzbin %s fetch failed: %s", url, exc)
+    return items, generated
+
+
+async def fetch_latest() -> tuple[dict, str | None, list[tuple[str, str]]]:
+    """Return ({id: item}, generated_utc, [(source_name, source_url)]).
+
+    Arzbin first when ARZBIN_API_KEY is set; NerkhAra fills any missing
+    ids (e.g. gold/coin/btc) and is the full fallback when Arzbin fails.
+    Cached for CACHE_TTL seconds.
+    """
+    now = time.time()
+    if _cache["items"] is not None and now - _cache["at"] < CACHE_TTL:
+        return _cache["items"], _cache["generated_utc"], _cache["sources"]
+    api_key = os.environ.get("ARZBIN_API_KEY", "").strip()
+    items, generated, sources = None, None, []
+    async with httpx.AsyncClient(timeout=20, trust_env=False) as client:
+        if api_key:
+            try:
+                items, generated = await fetch_arzbin(client, api_key)
+                sources = [ARZBIN_SOURCE]
+            except Exception as exc:  # noqa: BLE001
+                log.warning("Arzbin fetch failed, falling back to NerkhAra: %s", exc)
+        if items is None:
+            items, generated = await fetch_nerkhara(client)
+            sources = [NERKHARA_SOURCE]
+        else:
+            missing = [cid for cid in MAIN_IDS if cid not in items]
+            if missing:
+                try:
+                    nk_items, nk_generated = await fetch_nerkhara(client)
+                    for cid in missing:
+                        if cid in nk_items:
+                            items[cid] = nk_items[cid]
+                    if NERKHARA_SOURCE not in sources:
+                        sources.append(NERKHARA_SOURCE)
+                    if generated is None:
+                        generated = nk_generated
+                except Exception as exc:  # noqa: BLE001
+                    log.warning("NerkhAra fill-in failed: %s", exc)
+    _cache.update(
+        {"at": now, "items": items, "generated_utc": generated, "sources": sources}
+    )
+    return items, generated, sources
+
+
+def footer(updated_utc: str | None, sources: list[tuple[str, str]]) -> str:
     when = tehran_time(updated_utc)
+    src = "، ".join(
+        f"<a href=\"{url}\">{name}</a>" for name, url in sources
+    ) or "—"
     return (
         f"آخرین به‌روزرسانی: {when} به وقت تهران\n"
-        f"منبع: <a href=\"{SOURCE_URL}\">{SOURCE_NAME}</a>"
+        f"منبع: {src}"
     )
 
 
-def format_single(item: dict, updated_utc: str | None) -> str:
+def format_single(
+    item: dict, updated_utc: str | None, sources: list[tuple[str, str]]
+) -> str:
     name = item.get("name", {}).get("fa") or item.get("id", "")
     lines = [
         f"<b>{html.escape(name)}</b>",
@@ -171,11 +344,13 @@ def format_single(item: dict, updated_utc: str | None) -> str:
                 f"بیشترین ۲۴ ساعت: {fa(f'{round(high):,}')} تومان"
             )
     lines.append("")
-    lines.append(footer(updated_utc))
+    lines.append(footer(updated_utc, sources))
     return "\n".join(lines)
 
 
-def format_all(items: dict, updated_utc: str | None) -> str:
+def format_all(
+    items: dict, updated_utc: str | None, sources: list[tuple[str, str]]
+) -> str:
     lines = ["<b>قیمت لحظه‌ای ارز — بازار آزاد تهران</b>", ""]
     for cid in MAIN_IDS:
         item = items.get(cid)
@@ -188,7 +363,7 @@ def format_all(items: dict, updated_utc: str | None) -> str:
             line += f" ({change})"
         lines.append(line)
     lines.append("")
-    lines.append(footer(updated_utc))
+    lines.append(footer(updated_utc, sources))
     return "\n".join(lines)
 
 
@@ -214,7 +389,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
 async def price_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     try:
-        items, generated = await fetch_latest()
+        items, generated, sources = await fetch_latest()
     except Exception as exc:  # noqa: BLE001
         log.exception("fetch failed: %s", exc)
         await update.message.reply_text(
@@ -222,7 +397,7 @@ async def price_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         )
         return
     await update.message.reply_text(
-        format_all(items, generated),
+        format_all(items, generated, sources),
         parse_mode=ParseMode.HTML,
         reply_markup=main_keyboard(),
     )
@@ -231,7 +406,7 @@ async def price_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 def _single_handler(currency_id: str):
     async def handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         try:
-            items, generated = await fetch_latest()
+            items, generated, sources = await fetch_latest()
         except Exception as exc:  # noqa: BLE001
             log.exception("fetch failed: %s", exc)
             await update.message.reply_text(
@@ -243,7 +418,7 @@ def _single_handler(currency_id: str):
             await update.message.reply_text("این نرخ فعلاً در دسترس نیست.")
             return
         await update.message.reply_text(
-            format_single(item, generated),
+            format_single(item, generated, sources),
             parse_mode=ParseMode.HTML,
             reply_markup=main_keyboard(),
         )
@@ -255,7 +430,7 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     query = update.callback_query
     await query.answer()
     try:
-        items, generated = await fetch_latest()
+        items, generated, sources = await fetch_latest()
     except Exception as exc:  # noqa: BLE001
         log.exception("fetch failed: %s", exc)
         await query.edit_message_text(
@@ -264,13 +439,13 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         return
     data = query.data or ""
     if data == "all":
-        text = format_all(items, generated)
+        text = format_all(items, generated, sources)
     elif data.startswith("cur:"):
         item = items.get(data[4:])
         if not item:
             await query.edit_message_text("این نرخ فعلاً در دسترس نیست.")
             return
-        text = format_single(item, generated)
+        text = format_single(item, generated, sources)
     else:
         return
     await query.edit_message_text(
