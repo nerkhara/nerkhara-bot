@@ -65,6 +65,7 @@ FA_NAMES = {
     "eur": "یورو",
     "gbp": "پوند انگلیس",
     "aed": "درهم امارات",
+    "omr": "ریال عمان",
     "try": "لیر ترکیه",
     "usdt": "تتر",
     "chf": "فرانک سوئیس",
@@ -75,7 +76,7 @@ FA_NAMES = {
 
 # Curated order for /price
 MAIN_IDS = [
-    "usd", "eur", "gbp", "aed", "try", "usdt",
+    "usd", "eur", "gbp", "aed", "omr", "try", "usdt",
     "chf", "cad", "cny", "jpy",
     "gold-18k", "coin-emami", "btc",
 ]
@@ -86,7 +87,7 @@ KEYBOARD = [
     [("پوند", "cur:gbp"), ("درهم", "cur:aed")],
     [("لیر", "cur:try"), ("تتر", "cur:usdt")],
     [("طلای ۱۸ عیار", "cur:gold-18k"), ("سکه امامی", "cur:coin-emami")],
-    [("بیت‌کوین", "cur:btc")],
+    [("بیت‌کوین", "cur:btc"), ("ریال عمان", "cur:omr")],
     [("همهٔ قیمت‌ها", "all")],
 ]
 
@@ -96,6 +97,7 @@ TEXT_ALIASES = {
     "یورو": "eur", "eur": "eur", "euro": "eur",
     "پوند": "gbp", "gbp": "gbp",
     "درهم": "aed", "aed": "aed",
+    "ریال عمان": "omr", "عمان": "omr", "omr": "omr",
     "لیر": "try", "try": "try",
     "تتر": "usdt", "usdt": "usdt",
     "طلا": "gold-18k", "طلای ۱۸ عیار": "gold-18k",
@@ -498,8 +500,8 @@ def main() -> None:
     app.add_handler(CommandHandler("help", start))
     app.add_handler(CommandHandler("price", price_cmd))
     app.add_handler(CommandHandler("all", price_cmd))
-    for cmd in ("usd", "eur", "gbp", "aed", "try", "usdt", "chf", "cad", "cny",
-                "jpy", "gold", "coin", "btc"):
+    for cmd in ("usd", "eur", "gbp", "aed", "omr", "try", "usdt", "chf", "cad",
+                "cny", "jpy", "gold", "coin", "btc"):
         cid = {"gold": "gold-18k", "coin": "coin-emami"}.get(cmd, cmd)
         app.add_handler(CommandHandler(cmd, _single_handler(cid)))
     app.add_handler(CallbackQueryHandler(on_button))
