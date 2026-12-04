@@ -61,25 +61,65 @@ ARZBIN_SOURCE = ("ارزبین", "https://www.arzbin.com")
 NERKHARA_SOURCE = ("نرخ‌آرا", "https://nerkhara.com")
 
 FA_NAMES = {
-    "usd": "دلار آمریکا",
-    "eur": "یورو",
-    "gbp": "پوند انگلیس",
-    "aed": "درهم امارات",
-    "omr": "ریال عمان",
-    "try": "لیر ترکیه",
-    "usdt": "تتر",
-    "chf": "فرانک سوئیس",
-    "cad": "دلار کانادا",
-    "cny": "یوان چین",
-    "jpy": "ین ژاپن",
+    # Currencies
+    "usd": "دلار آمریکا", "eur": "یورو", "gbp": "پوند انگلیس",
+    "aed": "درهم امارات", "omr": "ریال عمان", "kwd": "دینار کویت",
+    "bhd": "دینار بحرین", "qar": "ریال قطر", "sar": "ریال عربستان",
+    "iqd": "دینار عراق", "try": "لیر ترکیه", "usdt": "تتر",
+    "chf": "فرانک سوئیس", "cad": "دلار کانادا", "aud": "دلار استرالیا",
+    "cny": "یوان چین", "jpy": "ین ژاپن", "afn": "افغانی افغانستان",
+    "rub": "روبل روسیه", "inr": "روپیه هند", "pkr": "روپیه پاکستان",
+    "myr": "رینگیت مالزی", "sgd": "دلار سنگاپور", "hkd": "دلار هنگ‌کنگ",
+    "thb": "بات تایلند", "krw": "وون کره جنوبی", "azn": "منات آذربایجان",
+    "amd": "درام ارمنستان", "gel": "لاری گرجستان", "tmt": "منات ترکمنستان",
+    "kzt": "تنگه قزاقستان", "uzs": "سوم ازبکستان", "kgs": "سوم قرقیزستان",
+    "tjs": "سومونی تاجیکستان", "dkk": "کرون دانمارک", "sek": "کرون سوئد",
+    "nok": "کرون نروژ", "nzd": "دلار نیوزیلند", "brl": "رئال برزیل",
+    "mxn": "پزو مکزیک", "zar": "راند آفریقای جنوبی", "uah": "گریونا اوکراین",
+    "lbp": "پوند لبنان", "syp": "پوند سوریه", "idr": "روپیه اندونزی",
+    # Gold & coin
+    "gold-18k": "طلای ۱۸ عیار", "gold-24k": "طلای ۲۴ عیار",
+    "gold-mesghal": "مثقال طلا", "coin-emami": "سکه امامی",
+    "coin-bahar-azadi": "سکه بهار آزادی", "coin-half": "نیم‌سکه",
+    "coin-quarter": "ربع‌سکه", "coin-gram": "سکه گرمی",
+    # Metals & energy
+    "xau": "انس طلا", "xag": "انس نقره", "xpt": "انس پلاتین",
+    "xpd": "انس پالادیوم", "silver-999": "نقره ۹۹۹",
+    "brent": "نفت برنت", "wti": "نفت وست تگزاس",
+    "opec-basket": "سبد نفتی اوپک", "natural-gas": "گاز طبیعی",
+    "brent-spot": "نفت برنت فیزیکی", "wti-spot": "نفت وست تگزاس فیزیکی",
+    # Crypto
+    "btc": "بیت‌کوین", "eth": "اتریوم", "sol": "سولانا", "xrp": "ریپل",
+    "bnb": "BNB", "doge": "DOGE", "ada": "ADA", "trx": "TRX",
+    "ton": "TON", "ltc": "LTC", "bch": "BCH", "dot": "پولکادات",
+    "paxg": "پکس گلد",
 }
 
-# Curated order for /price
-MAIN_IDS = [
-    "usd", "eur", "gbp", "aed", "omr", "try", "usdt",
-    "chf", "cad", "cny", "jpy",
-    "gold-18k", "coin-emami", "btc",
+# Complete list, grouped for display (popular first within each group).
+GROUPS = [
+    ("💱 ارزها", [
+        "usd", "eur", "gbp", "aed", "omr", "kwd", "bhd", "qar", "sar",
+        "iqd", "try", "usdt", "chf", "cad", "aud", "cny", "jpy", "afn",
+        "rub", "inr", "pkr", "myr", "sgd", "hkd", "thb", "krw", "azn",
+        "amd", "gel", "tmt", "kzt", "uzs", "kgs", "tjs", "dkk", "sek",
+        "nok", "nzd", "brl", "mxn", "zar", "uah", "lbp", "syp", "idr",
+    ]),
+    ("🥇 طلا", ["gold-18k", "gold-24k", "gold-mesghal"]),
+    ("🪙 سکه", [
+        "coin-emami", "coin-bahar-azadi", "coin-half",
+        "coin-quarter", "coin-gram",
+    ]),
+    ("⛏ فلزات", ["xau", "xag", "xpt", "xpd", "silver-999"]),
+    ("🛢 انرژی", [
+        "brent", "wti", "opec-basket", "natural-gas",
+        "brent-spot", "wti-spot",
+    ]),
+    ("₿ رمزارز", [
+        "btc", "eth", "sol", "xrp", "bnb", "doge", "ada",
+        "trx", "ton", "ltc", "bch", "dot", "paxg",
+    ]),
 ]
+ALL_IDS = [cid for _title, ids in GROUPS for cid in ids]
 
 # Button layout on /start: (label, callback data)
 KEYBOARD = [
@@ -91,19 +131,26 @@ KEYBOARD = [
     [("همهٔ قیمت‌ها", "all")],
 ]
 
-# Plain-text names users may type
-TEXT_ALIASES = {
-    "دلار": "usd", "usd": "usd", "dollar": "usd",
-    "یورو": "eur", "eur": "eur", "euro": "eur",
-    "پوند": "gbp", "gbp": "gbp",
-    "درهم": "aed", "aed": "aed",
-    "ریال عمان": "omr", "عمان": "omr", "omr": "omr",
-    "لیر": "try", "try": "try",
-    "تتر": "usdt", "usdt": "usdt",
-    "طلا": "gold-18k", "طلای ۱۸ عیار": "gold-18k",
-    "سکه": "coin-emami", "سکه امامی": "coin-emami",
-    "بیت کوین": "btc", "بیت‌کوین": "btc", "btc": "btc",
-}
+# Plain-text names users may type: every Persian name and Latin id,
+# plus a few short forms.
+TEXT_ALIASES = {}
+for _cid, _fa_name in FA_NAMES.items():
+    TEXT_ALIASES[_fa_name.lower()] = _cid
+    TEXT_ALIASES[_cid] = _cid
+TEXT_ALIASES.update({
+    "دلار": "usd", "dollar": "usd", "euro": "eur",
+    "پوند": "gbp", "درهم": "aed", "عمان": "omr",
+    "لیر": "try", "تتر": "usdt",
+    "طلا": "gold-18k", "سکه": "coin-emami",
+    "بیت کوین": "btc", "نفت": "brent", "نقره": "silver-999",
+    "اتریوم": "eth", "سولانا": "sol",
+    "ریال سعودی": "sar", "سعودی": "sar", "کویت": "kwd",
+    "بحرین": "bhd", "قطر": "qar", "عراق": "iqd",
+    "افغانی": "afn", "روبل": "rub", "یوان": "cny", "ین": "jpy",
+    "وون": "krw", "درام": "amd", "لاری": "gel", "تنگه": "kzt",
+    "رئال": "brl", "پزو": "mxn", "راند": "zar", "گریونا": "uah",
+    "بات": "thb", "رینگیت": "myr", "فرانک": "chf",
+})
 
 FA_DIGITS = str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹")
 
@@ -119,6 +166,8 @@ def format_price(item: dict) -> str:
     if price is None:
         return "—"
     if unit == "IRT":
+        if abs(price) < 100:  # tiny rates (e.g. Lebanese pound) need decimals
+            return f"{fa(f'{price:,.2f}')} تومان"
         return f"{fa(f'{round(price):,}')} تومان"
     if unit == "USD":
         return f"${fa(f'{price:,.2f}')}"
@@ -274,39 +323,36 @@ async def fetch_arzbin(
 async def fetch_latest() -> tuple[dict, str | None, list[tuple[str, str]]]:
     """Return ({id: item}, generated_utc, [(source_name, source_url)]).
 
-    Arzbin first when ARZBIN_API_KEY is set; NerkhAra fills any missing
-    ids (e.g. gold/coin/btc) and is the full fallback when Arzbin fails.
-    Cached for CACHE_TTL seconds.
+    Both sources are merged for the complete list: Arzbin prices win
+    where Arzbin has the item, NerkhAra fills everything else. Either
+    source alone still works if the other fails. Cached for CACHE_TTL.
     """
     now = time.time()
     if _cache["items"] is not None and now - _cache["at"] < CACHE_TTL:
         return _cache["items"], _cache["generated_utc"], _cache["sources"]
     api_key = os.environ.get("ARZBIN_API_KEY", "").strip()
-    items, generated, sources = None, None, []
+    arzbin_items, arzbin_generated = None, None
+    nk_items, nk_generated = None, None
     async with httpx.AsyncClient(timeout=20, trust_env=False) as client:
         if api_key:
             try:
-                items, generated = await fetch_arzbin(client, api_key)
-                sources = [ARZBIN_SOURCE]
+                arzbin_items, arzbin_generated = await fetch_arzbin(client, api_key)
             except Exception as exc:  # noqa: BLE001
-                log.warning("Arzbin fetch failed, falling back to NerkhAra: %s", exc)
-        if items is None:
-            items, generated = await fetch_nerkhara(client)
-            sources = [NERKHARA_SOURCE]
-        else:
-            missing = [cid for cid in MAIN_IDS if cid not in items]
-            if missing:
-                try:
-                    nk_items, nk_generated = await fetch_nerkhara(client)
-                    for cid in missing:
-                        if cid in nk_items:
-                            items[cid] = nk_items[cid]
-                    if NERKHARA_SOURCE not in sources:
-                        sources.append(NERKHARA_SOURCE)
-                    if generated is None:
-                        generated = nk_generated
-                except Exception as exc:  # noqa: BLE001
-                    log.warning("NerkhAra fill-in failed: %s", exc)
+                log.warning("Arzbin fetch failed: %s", exc)
+        try:
+            nk_items, nk_generated = await fetch_nerkhara(client)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("NerkhAra fetch failed: %s", exc)
+    if arzbin_items is None and nk_items is None:
+        raise RuntimeError("both price sources failed")
+    items = dict(nk_items or {})
+    items.update(arzbin_items or {})  # Arzbin wins where it has the item
+    sources = []
+    if arzbin_items is not None:
+        sources.append(ARZBIN_SOURCE)
+    if nk_items is not None:
+        sources.append(NERKHARA_SOURCE)
+    generated = arzbin_generated or nk_generated
     _cache.update(
         {"at": now, "items": items, "generated_utc": generated, "sources": sources}
     )
@@ -324,10 +370,16 @@ def footer(updated_utc: str | None, sources: list[tuple[str, str]]) -> str:
     )
 
 
+def display_name(item: dict) -> str:
+    """Clean Persian name: our FA_NAMES first, then the source's name."""
+    cid = item.get("id", "")
+    return FA_NAMES.get(cid) or item.get("name", {}).get("fa") or cid
+
+
 def format_single(
     item: dict, updated_utc: str | None, sources: list[tuple[str, str]]
 ) -> str:
-    name = item.get("name", {}).get("fa") or item.get("id", "")
+    name = display_name(item)
     lines = [
         f"<b>{html.escape(name)}</b>",
         f"قیمت: {format_price(item)}",
@@ -353,17 +405,24 @@ def format_single(
 def format_all(
     items: dict, updated_utc: str | None, sources: list[tuple[str, str]]
 ) -> str:
-    lines = ["<b>قیمت لحظه‌ای ارز — بازار آزاد تهران</b>", ""]
-    for cid in MAIN_IDS:
-        item = items.get(cid)
-        if not item:
-            continue
-        name = item.get("name", {}).get("fa") or cid
-        change = format_change(item.get("change_pct"))
-        line = f"{html.escape(name)}: {format_price(item)}"
-        if change:
-            line += f" ({change})"
-        lines.append(line)
+    """The complete list, grouped: currencies, gold, coin, metals,
+    energy, crypto. Items missing from both sources are skipped."""
+    lines = ["<b>قیمت لحظه‌ای — بازار آزاد تهران</b>"]
+    for title, ids in GROUPS:
+        group_lines = []
+        for cid in ids:
+            item = items.get(cid)
+            if not item:
+                continue
+            change = format_change(item.get("change_pct"))
+            line = f"{html.escape(display_name(item))}: {format_price(item)}"
+            if change:
+                line += f" ({change})"
+            group_lines.append(line)
+        if group_lines:
+            lines.append("")
+            lines.append(f"<b>{title}</b>")
+            lines.extend(group_lines)
     lines.append("")
     lines.append(footer(updated_utc, sources))
     return "\n".join(lines)
@@ -381,7 +440,7 @@ WELCOME = (
     "سلام! 👋\n"
     "ربات قیمت لحظه‌ای ارز — بازار آزاد تهران.\n\n"
     "یک ارز را انتخاب کن یا بنویس؛ مثلاً «دلار» یا «یورو».\n"
-    "دستورها: /price برای همهٔ قیمت‌ها، /usd و /eur و /gold برای تک‌نرخ."
+    "دستورها: /price برای لیست کامل قیمت‌ها، /usd و /omr و /gold برای تک‌نرخ."
 )
 
 
@@ -500,10 +559,13 @@ def main() -> None:
     app.add_handler(CommandHandler("help", start))
     app.add_handler(CommandHandler("price", price_cmd))
     app.add_handler(CommandHandler("all", price_cmd))
-    for cmd in ("usd", "eur", "gbp", "aed", "omr", "try", "usdt", "chf", "cad",
-                "cny", "jpy", "gold", "coin", "btc"):
-        cid = {"gold": "gold-18k", "coin": "coin-emami"}.get(cmd, cmd)
-        app.add_handler(CommandHandler(cmd, _single_handler(cid)))
+    # A command for every rate whose id is a valid Telegram command
+    # (e.g. /usd, /omr, /sar, /eth), plus /gold and /coin shortcuts.
+    for cid in ALL_IDS:
+        if cid.replace("_", "").isalnum() and cid.islower():
+            app.add_handler(CommandHandler(cid, _single_handler(cid)))
+    app.add_handler(CommandHandler("gold", _single_handler("gold-18k")))
+    app.add_handler(CommandHandler("coin", _single_handler("coin-emami")))
     app.add_handler(CallbackQueryHandler(on_button))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, on_text))
 
